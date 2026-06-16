@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Бродилка: Путь героя</title>
+    <style>
+        body { margin:0; overflow:hidden; background:#222; font:14px sans-serif; color:#fff; }
+        #game { position:relative; width:600px; height:400px; margin:20px auto; border:3px solid #444; background:#1a1a1a; }
+        .tile { position:absolute; width:40px; height:40px; }
+        .floor { background:#333; }
+        .wall { background:#555; }
+        .player { position:absolute; width:36px; height:36px; background:#3498db; border-radius:4px; z-index:10; }
+        .enemy { position:absolute; width:36px; height:36px; background:#e74c3c; border-radius:50%; z-index:9; }
+        .coin { position:absolute; width:24px; height:24px; background:#f1c40f; border-radius:50%; top:8px; left:8px; z-index:8; }
+        .exit { position:absolute; width:36px; height:36px; background:#2ecc71; border:3px dashed #fff; border-radius:8px; }
+        #ui { position:absolute; top:10px; left:10px; right:10px; display:flex; justify-content:space-between; font-weight:bold; text-shadow:1px 1px 2px #000; }
+        .screen { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; background:rgba(0,0,0,0.85); color:white; z-index:20; }
+        .hidden { display:none !important; }
+        h1 { font-size:24px; margin-bottom:12px; text-transform:uppercase; letter-spacing:2px; }
+        p { color:#ccc; max-width:400px; text-align:center; line-height:1.5; margin-bottom:20px; }
+        button { padding:12px 24px; border:none; border-radius:8px; font-size:16px; cursor:pointer; color:white; background:#3498db; }
+        .modal { position:absolute; inset:0; background:rgba(0,0,0,0.9); display:none; align-items:center; justify-content:center; z-index:30; }
+        .box { background:#1a1a1a; padding:20px; border-radius:12px; width:320px; border:1px solid #444; }
+        input { width:100%; padding:10px; border:1px solid #555; border-radius:6px; text-align:center; color:#fff; background:#2b2b2b; }
+        .msg { margin-top:10px; font-weight:bold; }
+    </style>
+</head>
+<body>
+    <div id="game">
+        <div id="ui">
+            <span>Монеты: <b id="coins">0</b></span>
+            <span>Уровень: <b id="lvl">1</b></span>
+        </div>
+        <div id="tiles"></div>
+        <div id="entities"></div>
+
+        <div class="screen" id="start">
+            <h1>Путь героя</h1>
+            <p>Собирай монеты, избегай врага. На выходе — реши уравнение, чтобы пройти дальше.</p>
+            <button onclick="startGame()">В путь</button>
+        </div>
+        <div class="screen hidden" id="over">
+            <h1>Игра окончена</h1>
+            <p>Враг тебя поймал… Попробуй снова!</p>
+            <button onclick="resetGame()">Начать заново</button>
+        </div>
+        <div class="screen hidden" id="win">
+            <h1>Победа!</h1>
+            <p>Ты прошёл все уровни! Ты настоящий герой.</p>
+            <button onclick="resetGame()">Ещё раз</button>
+        </div>
+
+        <div class="modal" id="task">
+            <div class="box">
+                <h3>Задача на выход</h3>
+                <div style="font-size:18px; margin:15px 0; text-align:center;" id="eq"></div>
+                <div style="display:flex; gap:8px;">
+                    <div style="flex:1"><label>x₁</label><input type="number" id="x1"></div>
+                    <div style="flex:1"><label>x₂</label><input type="number" id="x2"></div>
+                </div>
+                <button style="width:100%; margin:10px 0;" onclick="checkTask()">Проверить</button>
+                <p class="msg" id="fb"></p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const S = 40, C = 15, R = 10;
+        let px=1, py=1, coins=0, lvl=1, running=false, task=false, enemy={}, eq={};
+        const walls=[], coinsList=[], tiles=document.getElementById('tiles'), ents=document.getElementById('entities');
+
+        function randInt(min,max){return Math.floor(Math.random()*(max-min+1))+min;}
+        function isWall(x,y){return walls.some(w=>w.x===x&&w.y===y);}
+
+        function init(){
+            tiles.innerHTML=ents.innerHTML=''; walls.length=coinsList.length=0; enemy=null;
+            for(let r=0;r<R;r++){
+                for(let c=0;c<C;c++){
+                    const t=document.createElement('div'); t.className='tile floor';
+                    t.style.left=c*S+'px'; t.style.top=r*S+'px';
+                    if(r===0||r===R-1||c===0||c===C-1){t.className='tile wall'; walls.push({x:c,y:r});}
+                    else if(Math.random()<0.18-(lvl-1)*0.02){t.className='tile wall'; walls.push({x:c,y:r});}
+                    tiles.appendChild(t);
+                }
+            }
+            px=py=1;
+            const p=document.createElement('div'); p.className='player'; p.id='p'; ents.appendChild(p);
+
+            for(let i=0;i<6+(lvl-1)*2;i++){
+                let cx,cy; do{cx=1+randInt(0,C-2); cy=1+randInt(0,R-2);}while(isWall(cx,cy)||(cx===px&&cy===py));
+                const c=document.createElement('div'); c.className='coin';
+                c.style.left=cx*S+'px'; c.style.top=cy*S+'px'; ents.appendChild(c);
+                coinsList.push({x:cx,y:cy,el:c});
+            }
+
+            let ex,ey; do{ex=C-2; ey=1+randInt(0,R-2);}while(isWall(ex,ey));
+            const e=document.createElement('div'); e.className='exit';
+            e.style.left=ex*S+'px'; e.style.top=ey*S+'px'; ents.appendChild(e);
+
+            do{
+                enemy={x:1+randInt(0,C-2), y:1+randInt(0,R-2)};
+            }while(isWall(enemy.x,enemy.y) || (enemy.x===px&&enemy.y===py) || (enemy.x===ex&&enemy.y===ey));
+            const en=document.createElement('div'); en.className='enemy'; en.id='en'; ents.appendChild(en);
+            enemy.el=en;
+
+            document.getElementById('coins').textContent=coins;
+            document.getElementById('lvl').textContent=lvl;
+        }
+
+        function movePlayer(dx,dy){
+            if(!running||task)return;
+            const nx=px+dx, ny=py+dy;
+            if(isWall(nx,ny))return;
+            px=nx; py=ny;
+            updateEl('p',px,py);
+            checkCollisions();
+        }
+
+        function updateEl(id,x,y){const e=document.getElementById(id); e.style.left=x*S+'px'; e.style.top=y*S+'px';}
+        function checkCollisions(){
+            for(let i=coinsList.length-1;i>=0;i--){
+                const c=coinsList[i];
+                if(c.x===px&&c.y===py){coins++; document.getElementById('coins').textContent=coins; c.el.remove(); coinsList.splice(i,1);}
+            }
+            if(enemy.x===px&&enemy.y===py){gameOver();}
+            // выход справа: x===C-2
+            if(px===C-2){openTask();}
+        }
+
+        function openTask(){
+            task=true; document.getElementById('task').style.display='flex';
+            eq=generateEq();
+            document.getElementById('eq').textContent=eq.text;
+            document.getElementById('x1').value=''; document.getElementById('x2').value='';
+            document.getElementById('fb').textContent='';
+        }
+
+        function generateEq(){
+            const x1=randInt(-6,6), x2=randInt(-6,6);
+            const a=1+Math.floor(Math.random()*2), b=-a*(x1+x2), c=a*x1*x2;
+            const sb=b>=0?'+':'-', ab=Math.abs(b), sc=c>=0?'+':'-', ac=Math.abs(c);
+            return {a,b,c,x1,x2,text:`${a}x² ${sb} ${ab}x ${sc} ${ac} = 0`};
+        }
+
+        function checkTask(){
+            if(!task||!eq)return;
+            const x1v=parseFloat(document.getElementById('x1').value);
+            const x2v=parseFloat(document.getElementById('x2').value);
+            const fb=document.getElementById('fb');
+            if(isNaN(x1v)||isNaN(x2v)){fb.textContent='Введи оба корня.'; fb.style.color='#c0392b'; return;}
+            const ok1=Math.abs(eq.a*x1v*x1v+eq.b*x1v+eq.c)<0.01;
+            const ok2=Math.abs(eq.a*x2v*x2v+eq.b*x2v+eq.c)<0.01;
+            if(ok1&&ok2){
+                fb.textContent='Верно!'; fb.style.color='#27ae60';
+                setTimeout(()=>{
+                    task=false; document.getElementById('task').style.display='none';
+                    lvl++;
+                    if(lvl>3){winGame();} else {init();}
+                },800);
+            }else{
+                fb.textContent='Попробуй ещё.'; fb.style.color='#c0392b';
+            }
+        }
+
+        function enemyMove(){
+            if(!running||task||!enemy)return;
+            // простой ИИ: идти к игроку по x или y
+            let dx=0,dy=0;
+            if(enemy.x<px)dx=1; else if(enemy.x>px)dx=-1;
+            else if(enemy.y<py)dy=1; else if(enemy.y>py)dy=-1;
+            const nx=enemy.x+dx, ny=enemy.y+dy;
+            if(!isWall(nx,ny)){enemy.x=nx; enemy.y=ny; updateEl('en',enemy.x,enemy.y);}
+        }
+
+        function startGame(){
+            running=true;
+            document.getElementById('start').classList.add('hidden');
+            init();
+            setInterval(enemyMove,400); // враг двигается каждые 400 мс
+        }
+        function resetGame(){coins=0; lvl=1; running=false; task=false; document.getElementById('over').classList.add('hidden'); document.getElementById('win').classList.add('hidden'); startGame();}
+        function gameOver(){running=false; document.getElementById('over').classList.remove('hidden');}
+        function winGame(){running=false; document.getElementById('win').classList.remove('hidden');}
+
+        // управление стрелками
+        window.addEventListener('keydown',e=>{
+            if(e.key==='ArrowUp')movePlayer(0,-1);
+            if(e.key==='ArrowDown')movePlayer(0,1);
+            if(e.key==='ArrowLeft')movePlayer(-1,0);
+            if(e.key==='ArrowRight')movePlayer(1,0);
+        });
+    </script>
+</body>
+</html>
